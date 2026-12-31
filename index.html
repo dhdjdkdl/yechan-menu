@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>예찬식당 오늘의 메뉴 (시안)</title>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:-apple-system,"Apple SD Gothic Neo","Noto Sans KR",sans-serif;background:#faf6ef;color:#2d241c;line-height:1.5}
+  main{max-width:480px;margin:0 auto;padding:20px 16px 40px}
+  header{text-align:center;margin-bottom:16px}
+  h1{font-size:28px}
+  .date{color:#8a7a68}
+  .notice{background:#fff0c2;border-radius:10px;padding:8px 12px;font-size:13px;text-align:center;margin-bottom:12px}
+  .photo{display:block;width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:16px;margin-bottom:12px}
+  .card{background:#fff;border-radius:16px;padding:18px;margin-bottom:20px;box-shadow:0 2px 10px rgba(0,0,0,.06)}
+  h2{font-size:17px;margin-bottom:8px;color:#b4532a}
+  ul{list-style:none}
+  #today li{font-size:20px;padding:9px 0;border-bottom:1px solid #f0e9dd}
+  #today li:last-child{border:0}
+  details{background:#fff;border-radius:12px;padding:12px 16px;margin-bottom:8px}
+  details.now{border:2px solid #b4532a}
+  summary{font-weight:700;cursor:pointer}
+  details li{padding:4px 0}
+  footer{font-size:13px;color:#8a7a68;text-align:center;margin-top:20px}
+
+  body{background:#f7f1e6}
+  main{padding-top:0}
+  header{background:linear-gradient(160deg,#c65f2f,#8f3a1c);color:#fff;margin:0 -16px 16px;padding:28px 16px 48px;border-radius:0 0 28px 28px}
+  header .sub{font-size:13px;letter-spacing:.2em;opacity:.8}
+  h1{font-size:34px;margin:2px 0}
+  .date{color:#ffe7d8}
+  .hero{margin-top:-44px;position:relative}
+  .card h2{display:flex;justify-content:space-between;align-items:center}
+  .tag{font-size:12px;background:#fbe9df;border-radius:99px;padding:3px 10px}
+  #today li:first-child{font-size:25px;font-weight:800}
+  .share{display:block;width:100%;border:0;border-radius:12px;background:#2d241c;color:#fff;font:inherit;font-weight:700;padding:14px;margin-top:16px;cursor:pointer}
+</style>
+</head>
+<body>
+<main>
+  <header><p class="sub">매일 바뀌는 한식뷔페</p><h1>예찬식당</h1><p class="date" id="date"></p></header>
+  <img class="photo" src="photo.jpg" alt="상차림 예시 사진" onerror="this.remove()">
+  <section class="card hero"><h2>오늘의 메뉴<span class="tag">TODAY</span></h2><ul id="today"><li>불러오는 중…</li></ul></section>
+  <p class="notice" id="notice" hidden></p>
+  <h2>이번 주 메뉴</h2>
+  <div id="week"></div>
+  <button class="share" id="share">오늘 메뉴 공유하기</button>
+  <footer>🌶 매운 메뉴 · 메뉴는 식당 사정에 따라 바뀔 수 있어요</footer>
+</main>
+<script>
+// 구글 시트를 "웹에 게시(CSV)"한 주소를 여기에 붙여넣으세요. 비워두면 예시 메뉴가 나옵니다.
+const SHEET_CSV_URL = "";
+
+const DAYS = ["일","월","화","수","목","금","토"];
+const pad = n => String(n).padStart(2,"0");
+const key = d => `${d.getUTCFullYear()}-${pad(d.getUTCMonth()+1)}-${pad(d.getUTCDate())}`;
+const todayKey = new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Seoul",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
+const today = new Date(todayKey + "T00:00:00Z");
+const monday = new Date(today); monday.setUTCDate(today.getUTCDate() - ((today.getUTCDay()+6)%7));
+const week = [...Array(7)].map((_,i)=>{const d=new Date(monday);d.setUTCDate(monday.getUTCDate()+i);return d;});
+
+function parseCSV(text){
+  const rows=[]; let row=[], cell="", q=false;
+  for(let i=0;i<text.length;i++){
+    const c=text[i];
+    if(q){ if(c=='"'){ if(text[i+1]=='"'){cell+='"';i++;} else q=false; } else cell+=c; }
+    else if(c=='"') q=true;
+    else if(c==','){row.push(cell);cell="";}
+    else if(c=='\n'){row.push(cell);rows.push(row);row=[];cell="";}
+    else if(c!='\r') cell+=c;
+  }
+  row.push(cell); rows.push(row);
+  return rows;
+}
+function toKey(s){
+  let m = s.match(/(\d{4})\D+(\d{1,2})\D+(\d{1,2})/);
+  if(m) return `${m[1]}-${pad(m[2])}-${pad(m[3])}`;
+  m = s.match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+  return m ? `${m[3]}-${pad(m[1])}-${pad(m[2])}` : null;
+}
+function toMenu(rows){
+  const head = rows[0] || [];
+  const di = head.findIndex(h=>h.includes("날짜")), mi = head.findIndex(h=>h.includes("메뉴"));
+  if(di<0 || mi<0) throw new Error("날짜/메뉴 열이 없습니다");
+  const menu={};
+  for(const r of rows.slice(1)){
+    const k = toKey(r[di]||"");
+    const items = (r[mi]||"").split(/[\n,]/).map(s=>s.trim()).filter(Boolean);
+    if(k && items.length) menu[k]=items; // 같은 날짜는 나중에 제출한 것이 우선
+  }
+  return menu;
+}
+function list(ul, items){
+  ul.replaceChildren(...items.map(t=>{
+    const li=document.createElement("li");
+    li.textContent = t.endsWith("*") ? t.slice(0,-1).trim()+" 🌶" : t;
+    return li;
+  }));
+}
+function render(menu){
+  list(document.getElementById("today"), menu[todayKey] || ["아직 올라오지 않았어요"]);
+  const box=document.getElementById("week"); box.replaceChildren();
+  for(const d of week){
+    const k=key(d); if(!menu[k]) continue;
+    const det=document.createElement("details");
+    if(k===todayKey){det.className="now";det.open=true;}
+    const s=document.createElement("summary");
+    s.textContent=`${d.getUTCMonth()+1}/${d.getUTCDate()} (${DAYS[d.getUTCDay()]})`;
+    const ul=document.createElement("ul"); list(ul,menu[k]);
+    det.append(s,ul); box.append(det);
+  }
+  if(!box.children.length) box.textContent="이번 주 메뉴가 아직 없어요";
+}
+function notice(t){const n=document.getElementById("notice");n.textContent=t;n.hidden=false;}
+
+document.getElementById("date").textContent = `${today.getUTCMonth()+1}월 ${today.getUTCDate()}일 (${DAYS[today.getUTCDay()]})`;
+
+if(!SHEET_CSV_URL){
+  const sample=[
+    ["제육볶음*","된장찌개","계란말이","시금치나물","배추김치*"],
+    ["닭볶음탕*","미역국","감자채볶음","콩나물무침","깍두기*"],
+    ["고등어구이","순두부찌개*","잡채","오이무침","배추김치*"],
+    ["불고기","소고기뭇국","두부조림*","멸치볶음","배추김치*"],
+    ["돈까스","어묵국","양배추샐러드","단무지","깍두기*"]];
+  const menu={}; sample.forEach((m,i)=>menu[key(week[i])]=m);
+  notice("시안입니다. 아래 메뉴는 예시이며 실제 식당 메뉴가 아닙니다.");
+  render(menu);
+}else{
+  fetch(SHEET_CSV_URL,{cache:"no-store"})
+    .then(r=>{if(!r.ok) throw new Error(r.status);return r.text();})
+    .then(t=>render(toMenu(parseCSV(t))))
+    .catch(()=>{render({});notice("메뉴를 불러오지 못했어요. 잠시 후 다시 열어주세요.");});
+}
+
+document.getElementById("share").onclick = async () => {
+  const data = {title:"예찬식당 오늘의 메뉴", url:location.href};
+  try{
+    if(navigator.share) await navigator.share(data);
+    else { await navigator.clipboard.writeText(location.href); alert("링크를 복사했어요"); }
+  }catch(e){}
+};
+</script>
+</body>
+</html>
